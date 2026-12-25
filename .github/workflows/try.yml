@@ -19,14 +19,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.0.0
       - name: Install the three versions
         run: |
-          python3 - <<'P' || python - <<'P'
-          import pathlib
-          for f in ("config", "indicators", "plugin_config"):
-              p = pathlib.Path(f"plain/src/mvt/common/{f}.py")
-              s = p.read_text(encoding="utf-8")
-              assert "from appdirs import" in s
-              p.write_text(s.replace("from appdirs import", "from platformdirs import"), encoding="utf-8")
-          P
+          uv run --no-project python trial/swap.py
           for d in main plain fix; do (cd $d && uv sync --locked --group dev -q); done
           (cd plain && uv pip install -q "platformdirs~=4.11")
       - name: Without XDG folders
