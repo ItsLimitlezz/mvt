@@ -2,29 +2,18 @@ name: try
 on: push
 permissions: {contents: read}
 jobs:
-  commands:
-    strategy: {fail-fast: false, matrix: {os: [windows-latest], python: ["3.11", "3.14", "3.15"]}}
+  claims:
+    strategy: {fail-fast: false, matrix: {os: [windows-latest], python: ["3.13"], tree: [main, fix]}}
     runs-on: ${{ matrix.os }}
     defaults: {run: {shell: bash}}
     env: {UV_PYTHON: "${{ matrix.python }}"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
-        with: {path: main, repository: mvt-project/mvt, ref: main}
-      - uses: actions/checkout@v7
-        with: {path: fix, ref: utf-8-on-windows}
+        with:
+          path: tree
+          repository: ${{ matrix.tree == 'main' && 'mvt-project/mvt' || 'ItsLimitlezz/mvt' }}
+          ref: ${{ matrix.tree == 'main' && 'main' || 'utf-8-on-windows' }}
       - uses: astral-sh/setup-uv@v10.0.0
-      - run: for d in main fix; do (cd $d && uv sync --locked --group dev -q); done
-      - run: |
-          for d in main fix; do (cd $d && uv run --no-sync python ../trial.py $d tests/artifacts "$RUNNER_TEMP/$d" 2>&1) || true; done
-  suite:
-    strategy: {fail-fast: false, matrix: {os: [windows-latest, ubuntu-latest], python: ["3.11", "3.13"]}}
-    runs-on: ${{ matrix.os }}
-    defaults: {run: {shell: bash}}
-    env: {UV_PYTHON: "${{ matrix.python }}"}
-    steps:
-      - uses: actions/checkout@v7
-        with: {ref: utf-8-on-windows}
-      - uses: astral-sh/setup-uv@v10.0.0
-      - run: uv sync --locked --group dev -q
-      - run: uv run --no-sync pytest -o addopts= -p no:cacheprovider -q 2>&1 | grep -E "^(FAILED|ERROR)|passed|failed" | sed "s/^/RESULT suite /" | cut -c1-300
+      - run: cd tree && uv sync --locked --group dev -q
+      - run: cd tree && uv run --no-sync python ../trial2.py ${{ matrix.tree }} tests/artifacts "$RUNNER_TEMP/w" 2>&1
