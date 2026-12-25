@@ -1,0 +1,44 @@
+name: try
+on: push
+permissions: {contents: read}
+jobs:
+  folders:
+    strategy: {fail-fast: false, matrix: {os: [macos-latest, windows-latest]}}
+    runs-on: ${{ matrix.os }}
+    defaults: {run: {shell: bash}}
+    env: {UV_PYTHON: "3.13", PYTHONUTF8: "1"}
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: trial}
+      - uses: actions/checkout@v7
+        with: {path: main, repository: mvt-project/mvt, ref: main}
+      - uses: actions/checkout@v7
+        with: {path: plain, repository: mvt-project/mvt, ref: main}
+      - uses: actions/checkout@v7
+        with: {path: fix, ref: replace-appdirs}
+      - uses: astral-sh/setup-uv@v10.0.0
+      - name: Install the three versions
+        run: |
+          python3 - <<'P' || python - <<'P'
+          import pathlib
+          for f in ("config", "indicators", "plugin_config"):
+              p = pathlib.Path(f"plain/src/mvt/common/{f}.py")
+              s = p.read_text(encoding="utf-8")
+              assert "from appdirs import" in s
+              p.write_text(s.replace("from appdirs import", "from platformdirs import"), encoding="utf-8")
+          P
+          for d in main plain fix; do (cd $d && uv sync --locked --group dev -q); done
+          (cd plain && uv pip install -q "platformdirs~=4.11")
+      - name: Without XDG folders
+        run: |
+          (cd main && uv run --no-sync mvt download-iocs | tail -2)
+          for d in main plain fix; do (cd $d && uv run --no-sync python ../trial/probe.py "$d, default"); done
+      - name: With XDG folders set
+        run: |
+          export XDG_CONFIG_HOME="$HOME/xdg-config" XDG_DATA_HOME="$HOME/xdg-data"
+          for d in main plain fix; do rm -rf "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"; (cd $d && uv run --no-sync python ../trial/probe.py "$d, XDG set"); done
+      - name: Whole test suite, main and fix
+        run: |
+          for d in main fix; do (cd $d && uv run --no-sync pytest -q -p no:cacheprovider 2>&1 | grep -E "^(FAILED|ERROR)|passed|failed" | sed "s/^/$d: /" | tail -15) || true; done
+      - name: New tests
+        run: cd fix && uv run --no-sync pytest -q tests/common/test_folders.py --no-cov 2>&1 | tail -8
