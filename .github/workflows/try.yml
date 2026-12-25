@@ -2,36 +2,35 @@ name: try
 on: push
 permissions: {contents: read}
 jobs:
-  folders:
-    strategy: {fail-fast: false, matrix: {os: [macos-latest, windows-latest]}}
+  stix:
+    strategy: {fail-fast: false, matrix: {os: [windows-latest, ubuntu-latest]}}
     runs-on: ${{ matrix.os }}
     defaults: {run: {shell: bash}}
     env: {UV_PYTHON: "3.13", PYTHONUTF8: "1"}
     steps:
       - uses: actions/checkout@v7
-        with: {path: trial}
-      - uses: actions/checkout@v7
         with: {path: main, repository: mvt-project/mvt, ref: main}
       - uses: actions/checkout@v7
-        with: {path: plain, repository: mvt-project/mvt, ref: main}
-      - uses: actions/checkout@v7
-        with: {path: fix, ref: replace-appdirs}
+        with: {path: fix, ref: stix2-path-separator}
       - uses: astral-sh/setup-uv@v10.0.0
-      - name: Install the three versions
+      - run: for d in main fix; do (cd $d && uv sync --locked --group dev -q); done
+      - name: New test with the old and the new code
         run: |
-          uv run --no-project python trial/swap.py
-          for d in main plain fix; do (cd $d && uv sync --locked --group dev -q); done
-          (cd plain && uv pip install -q "platformdirs~=4.11")
-      - name: Without XDG folders
+          cp fix/tests/common/test_indicators.py main/tests/common/test_indicators.py
+          for d in main fix; do (cd $d && uv run --no-sync pytest -p no:cacheprovider --no-cov tests/common/test_indicators.py 2>&1 | grep -E "^(FAILED|ERROR)|passed|failed" | sed "s/^/RESULT $d: /" | cut -c1-300) || true; done
+      - name: The real command
         run: |
-          (cd main && uv run --no-sync mvt download-iocs | tail -2)
-          for d in main plain fix; do (cd $d && uv run --no-sync python ../trial/probe.py "$d, default"); done
-      - name: With XDG folders set
-        run: |
-          export XDG_CONFIG_HOME="$HOME/xdg-config" XDG_DATA_HOME="$HOME/xdg-data"
-          for d in main plain fix; do rm -rf "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"; (cd $d && uv run --no-sync python ../trial/probe.py "$d, XDG set"); done
-      - name: Whole test suite, main and fix
-        run: |
-          for d in main fix; do (cd $d && uv run --no-sync pytest -q -p no:cacheprovider 2>&1 | grep -E "^(FAILED|ERROR)|passed|failed" | sed "s/^/$d: /" | tail -15) || true; done
-      - name: New tests
-        run: cd fix && uv run --no-sync pytest -q tests/common/test_folders.py --no-cov 2>&1 | tail -8
+          uv run --no-project python - <<'P'
+          import json, pathlib, os
+          d = pathlib.Path("iocs"); d.mkdir()
+          for n in "ab":
+              (d / f"{n}.stix2").write_text(json.dumps({"type": "bundle", "id": "bundle--1", "objects": [
+                  {"type": "malware", "id": "malware--1", "name": n, "is_family": False},
+                  {"type": "indicator", "id": "indicator--1", "pattern_type": "stix", "pattern": f"[domain-name:value='{n}.example.org']"},
+                  {"type": "relationship", "id": "relationship--1", "relationship_type": "indicates", "source_ref": "indicator--1", "target_ref": "malware--1"}]}))
+          (pathlib.Path("out")).mkdir()
+          open(os.environ["GITHUB_ENV"], "a").write("MVT_STIX2=" + os.pathsep.join(str((d / f"{n}.stix2").resolve()) for n in "ab") + "\n")
+          P
+      - run: |
+          echo "RESULT MVT_STIX2=$MVT_STIX2"
+          for d in main fix; do (cd $d && uv run --no-sync mvt-ios check-iocs ../out 2>&1 | grep -iE "indicator|not a valid" | sed "s/^/RESULT $d: /" | cut -c1-200) || true; done
